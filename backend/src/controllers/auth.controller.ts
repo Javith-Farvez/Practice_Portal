@@ -9,7 +9,7 @@ import { ENV } from '../config/env';
 export const registerSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters long').max(100).optional(),
   fullName: z.string().min(2).max(100).optional(),
-  email: z.string().email('Please provide a valid email address'),
+  email: z.string().trim().email('Please provide a valid email address'),
   password: z.string().min(6, 'Password must be at least 6 characters long'),
   role: z.enum(['STUDENT', 'ADMIN']).optional().default('STUDENT'),
 }).refine(data => data.name || data.fullName, {
@@ -18,7 +18,7 @@ export const registerSchema = z.object({
 });
 
 export const loginSchema = z.object({
-  email: z.string().email('Please provide a valid email address'),
+  email: z.string().trim().email('Please provide a valid email address'),
   password: z.string().min(1, 'Password is required'),
 });
 
@@ -32,50 +32,13 @@ interface UserRow {
   updated_at: Date;
 }
 
-// Resilient fallback accounts (ensures admins and students can always log in)
-const FALLBACK_USERS: Record<string, { id: number; name: string; email: string; password_hash: string; role: 'STUDENT' | 'ADMIN' }> = {
-  'mohammedjavithfarvezsk07@gmail.com': {
-    id: 1,
-    name: 'Mohammed Javith Farvez',
-    email: 'mohammedjavithfarvezsk07@gmail.com',
-    password_hash: '$2b$10$ljJpCWpterh/eadb8UoKjue0RuBNXOEF7NJm841E1TNfG41ClFttS', // Farvez@0011
-    role: 'ADMIN',
-  },
-  'yskamalika09@gmail.com': {
-    id: 2,
-    name: 'Kamalika Y S',
-    email: 'yskamalika09@gmail.com',
-    password_hash: '$2b$10$nj3KDbZcBCSJp0.VNnqpFeyQPnNalfOtqqLLjRcVkQkBdJPh8zgbe', // Kamalika@2006
-    role: 'ADMIN',
-  },
-  'yskamalika09@gamil.com': {
-    id: 2,
-    name: 'Kamalika Y S',
-    email: 'yskamalika09@gamil.com',
-    password_hash: '$2b$10$nj3KDbZcBCSJp0.VNnqpFeyQPnNalfOtqqLLjRcVkQkBdJPh8zgbe', // Kamalika@2006
-    role: 'ADMIN',
-  },
-  'admin@placementportal.com': {
-    id: 3,
-    name: 'Portal Admin',
-    email: 'admin@placementportal.com',
-    password_hash: '$2b$10$ljJpCWpterh/eadb8UoKjue0RuBNXOEF7NJm841E1TNfG41ClFttS',
-    role: 'ADMIN',
-  },
-  'rahul@student.com': {
-    id: 4,
-    name: 'Rahul Sharma',
-    email: 'rahul@student.com',
-    password_hash: '$2b$10$8c1vQv3oO6XvD5Pj4R5pbeIhzJ0lQo.0z1R8T.6P3Yq9hQ5Fp0BqO',
-    role: 'STUDENT',
-  },
-  'priya@student.com': {
-    id: 5,
-    name: 'Priya Patel',
-    email: 'priya@student.com',
-    password_hash: '$2b$10$8c1vQv3oO6XvD5Pj4R5pbeIhzJ0lQo.0z1R8T.6P3Yq9hQ5Fp0BqO',
-    role: 'STUDENT',
-  },
+const respondDatabaseUnavailable = (res: Response, operation: string, err: any): void => {
+  console.error(`[Auth] Database error during ${operation}:`, err?.code || '', err?.message || err);
+  res.status(503).json({
+    success: false,
+    message: 'Authentication service is temporarily unavailable due to a database connection issue. Please try again later.',
+    data: null,
+  });
 };
 
 // Generate JWT Helper
@@ -102,14 +65,14 @@ export const register = async (req: Request, res: Response, next: NextFunction):
     const { email, password } = req.body;
     const normalizedEmail = email.trim().toLowerCase();
 
-    // Check if user already exists
+    // Check if user already exists (case-insensitive to match legacy records safely)
     try {
       const existingResult = await pool.query<UserRow>(
-        'SELECT id FROM users WHERE email = $1 LIMIT 1',
+        'SELECT id FROM users WHERE LOWER(TRIM(email)) = $1 LIMIT 1',
         [normalizedEmail]
       );
 
-      if (existingResult.rows.length > 0 || FALLBACK_USERS[normalizedEmail]) {
+      if (existingResult.rows.length > 0) {
         res.status(409).json({
           success: false,
           message: 'An account with this email address already exists.',
@@ -118,14 +81,8 @@ export const register = async (req: Request, res: Response, next: NextFunction):
         return;
       }
     } catch (dbErr: any) {
-      if (FALLBACK_USERS[normalizedEmail]) {
-        res.status(409).json({
-          success: false,
-          message: 'An account with this email address already exists.',
-          data: null,
-        });
-        return;
-      }
+      respondDatabaseUnavailable(res, 'register lookup', dbErr);
+      return;
     }
 
     // Hash password using bcrypt (10 rounds)
@@ -134,7 +91,7 @@ export const register = async (req: Request, res: Response, next: NextFunction):
 
     // Public registration strictly creates STUDENT accounts (prevents privilege escalation)
     const userRole: 'STUDENT' = 'STUDENT';
-    let newUserId = Math.floor(Date.now() / 1000);
+    let newUserId: number;
 
     // Insert user into PostgreSQL using parameterized query and RETURNING id
     try {
@@ -142,9 +99,10 @@ export const register = async (req: Request, res: Response, next: NextFunction):
         'INSERT INTO users (name, email, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id',
         [name.trim(), normalizedEmail, passwordHash, userRole]
       );
-      if (insertResult.rows && insertResult.rows[0]) {
-        newUserId = insertResult.rows[0].id;
+      if (!insertResult.rows || !insertResult.rows[0]) {
+        throw new Error('User insert did not return an ID.');
       }
+      newUserId = insertResult.rows[0].id;
     } catch (insertErr: any) {
       if (insertErr.code === '23505' || insertErr.code === 'ER_DUP_ENTRY') {
         res.status(409).json({
@@ -154,17 +112,9 @@ export const register = async (req: Request, res: Response, next: NextFunction):
         });
         return;
       }
-      console.warn('[Auth] Database insert skipped or failed, caching in fallback store:', insertErr.message || insertErr);
+      respondDatabaseUnavailable(res, 'register insert', insertErr);
+      return;
     }
-
-    // Cache in FALLBACK_USERS so user can log in immediately even if DB is unavailable
-    FALLBACK_USERS[normalizedEmail] = {
-      id: newUserId,
-      name: name.trim(),
-      email: normalizedEmail,
-      password_hash: passwordHash,
-      role: userRole,
-    };
 
     const userPayload = {
       id: newUserId,
@@ -196,34 +146,25 @@ export const login = async (req: Request, res: Response, next: NextFunction): Pr
 
     let user: UserRow | undefined;
 
-    // 1. Query user by email from PostgreSQL pool if available
+    // Query user by normalized email from PostgreSQL (case-insensitive fallback for existing rows)
     try {
       const result = await pool.query<UserRow>(
-        'SELECT id, name, email, password_hash, role FROM users WHERE email = $1 LIMIT 1',
+        `SELECT id, name, email, password_hash, role
+         FROM users
+         WHERE LOWER(TRIM(email)) = $1
+         ORDER BY (email = $1) DESC
+         LIMIT 1`,
         [normalizedEmail]
       );
       if (result.rows.length > 0) {
         user = result.rows[0];
       }
     } catch (dbErr: any) {
-      console.warn('[Auth] Database query error, using configured fallback store:', dbErr.message || dbErr);
+      respondDatabaseUnavailable(res, 'login', dbErr);
+      return;
     }
 
-    // 2. Fallback to pre-configured admin / student store
-    if (!user && FALLBACK_USERS[normalizedEmail]) {
-      const fb = FALLBACK_USERS[normalizedEmail];
-      user = {
-        id: fb.id,
-        name: fb.name,
-        email: fb.email,
-        password_hash: fb.password_hash,
-        role: fb.role,
-        created_at: new Date(),
-        updated_at: new Date(),
-      };
-    }
-
-    if (!user) {
+    if (!user || !user.password_hash) {
       res.status(401).json({
         success: false,
         message: 'Invalid email or password.',
@@ -277,7 +218,7 @@ export const getMe = async (req: Request, res: Response, next: NextFunction): Pr
       return;
     }
 
-    let user: any;
+    let user: UserRow | undefined;
 
     try {
       const result = await pool.query<UserRow>(
@@ -287,22 +228,9 @@ export const getMe = async (req: Request, res: Response, next: NextFunction): Pr
       if (result.rows.length > 0) {
         user = result.rows[0];
       }
-    } catch (dbErr) {
-      console.warn('[Auth] Database query error on getMe, using fallback account.');
-    }
-
-    if (!user) {
-      const fb = Object.values(FALLBACK_USERS).find((u) => u.id === req.user?.id || u.email === req.user?.email);
-      if (fb) {
-        user = {
-          id: fb.id,
-          name: fb.name,
-          email: fb.email,
-          role: fb.role,
-          created_at: new Date(),
-          updated_at: new Date(),
-        };
-      }
+    } catch (dbErr: any) {
+      respondDatabaseUnavailable(res, 'getMe', dbErr);
+      return;
     }
 
     if (!user) {

@@ -14,13 +14,9 @@ VALUES
 ('Kamalika Y S (Admin)', 'yskamalika09@gmail.com', '$2b$10$nj3KDbZcBCSJp0.VNnqpFeyQPnNalfOtqqLLjRcVkQkBdJPh8zgbe', 'ADMIN'),
 ('Kamalika Y S (Admin)', 'yskamalika09@gamil.com', '$2b$10$nj3KDbZcBCSJp0.VNnqpFeyQPnNalfOtqqLLjRcVkQkBdJPh8zgbe', 'ADMIN'),
 ('Portal Admin', 'admin@placementportal.com', '$2b$10$ljJpCWpterh/eadb8UoKjue0RuBNXOEF7NJm841E1TNfG41ClFttS', 'ADMIN'),
-('Rahul Sharma', 'rahul@student.com', '$2b$10$8c1vQv3oO6XvD5Pj4R5pbeIhzJ0lQo.0z1R8T.6P3Yq9hQ5Fp0BqO', 'STUDENT'),
-('Priya Patel', 'priya@student.com', '$2b$10$8c1vQv3oO6XvD5Pj4R5pbeIhzJ0lQo.0z1R8T.6P3Yq9hQ5Fp0BqO', 'STUDENT')
-ON CONFLICT (email) DO UPDATE SET 
-    name = EXCLUDED.name,
-    password_hash = EXCLUDED.password_hash,
-    role = EXCLUDED.role,
-    updated_at = CURRENT_TIMESTAMP;
+('Rahul Sharma', 'rahul@student.com', '$2b$10$I848..EIdGJYfdEW2S5Q6.kpSne.0BhPIW3XSPYoAa7yFHs/C5FAK', 'STUDENT'),
+('Priya Patel', 'priya@student.com', '$2b$10$I848..EIdGJYfdEW2S5Q6.kpSne.0BhPIW3XSPYoAa7yFHs/C5FAK', 'STUDENT')
+ON CONFLICT (email) DO NOTHING;
 
 -- ============================================================================
 -- 2. SEED CORE SUBJECTS

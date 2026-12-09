@@ -11,6 +11,9 @@ if (!connectionString) {
 
 // Safe connection string fallback to prevent Invalid URL errors if placeholders are present
 const isPlaceholder = !connectionString || connectionString.includes('[YOUR-');
+if (isPlaceholder && ENV.NODE_ENV === 'production') {
+  console.error('[Database] CRITICAL: DATABASE_URL is missing or contains a placeholder in production!');
+}
 const safeConnectionString = isPlaceholder
   ? 'postgresql://postgres:postgres@localhost:5432/placement_portal'
   : connectionString;

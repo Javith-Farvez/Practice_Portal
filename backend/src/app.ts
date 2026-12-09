@@ -14,6 +14,9 @@ import { pool } from './config/db';
 export const createApp = (): Application => {
   const app = express();
 
+  // Trust Render / reverse-proxy headers (X-Forwarded-For) for accurate rate limiting
+  app.set('trust proxy', 1);
+
   // Security HTTP headers
   app.use(helmet());
 
